@@ -238,17 +238,17 @@ namespace Veloxap.AddIn.Erwin.Pages
             var hassasVeriMi = properties.EntityProperties.Where(x => x.ClassName == "Entity.Physical.Hassas_Veri_Mi").FirstOrDefault();
             var sirKapsamindaVeriMi = properties.EntityProperties.Where(x => x.ClassName == "Entity.Physical.Sir_Kapsaminda_Veri_Mi").FirstOrDefault();
 
-            var veriDegeriResult = veloxapEDGErwinLib.CalculateVeriDegeri(Erisilebilirlik?.Value, Butunluk?.Value, gizlilikSeviyesi?.Value);
+            var veriDegeriResult = veloxapEDGErwinLib.CalculateVeriDegeri(Erisilebilirlik?.Value?.Trim(), Butunluk?.Value?.Trim(), gizlilikSeviyesi?.Value?.Trim());
 
-            var bankaGoreceDegeriResult = veloxapEDGErwinLib.CalculateBankaGoreceDegeri(veriDegeriResult, isSureciSeviyesi?.Value);
+            var bankaGoreceDegeriResult = veloxapEDGErwinLib.CalculateBankaGoreceDegeri(veriDegeriResult, isSureciSeviyesi?.Value?.Trim());
 
             int veriDeger = int.TryParse(Regex.Match(veriDegeriResult, @"\d+").Value, out var result) ? result : 0;
 
             var guvenlikSinifiDegeriResult = veloxapEDGErwinLib.CalculateGuvenlikSinifiDegeri(
                 veriDeger,
                 properties.Columns,
-                hassasVeriMi?.Value,
-                sirKapsamindaVeriMi?.Value);
+                hassasVeriMi?.Value?.Trim(),
+                sirKapsamindaVeriMi?.Value?.Trim());
 
             foreach (var item in properties.EntityProperties)
             {

@@ -979,7 +979,10 @@ namespace VeloxapEDGErwinTools.AddIn
                         "Attribute.Physical.Kisisel_Veri_Mi",
                         StringComparison.OrdinalIgnoreCase)
                     &&
-                        c.Format == "True"
+                        string.Equals(
+                            c.Format,
+                            "True",
+                            StringComparison.OrdinalIgnoreCase)
                 );
 
                 if (isKisiselVeri)
