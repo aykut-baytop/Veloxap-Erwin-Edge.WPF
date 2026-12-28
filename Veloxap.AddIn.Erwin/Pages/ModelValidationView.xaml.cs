@@ -26,7 +26,7 @@ namespace Veloxap.AddIn.Erwin.Pages
         private readonly string catalogName;
         private readonly string catalogLongId;
         private readonly Func<ModelInfo> fullModelLoader;
-        private string currentAlterDdl;
+        private bool isChangePreviewReady;
         private int alterDdlRequestId;
         private TableUdpStartupApplyResult tableUdpStartupResult;
         private bool isInitializing;
@@ -36,6 +36,9 @@ namespace Veloxap.AddIn.Erwin.Pages
         private bool isSendingApproval;
         private bool isTableUdpStartupRunning;
         private bool hasLoadedFullModel;
+
+        private bool CanSendApproval =>
+            isValidationOk && isChangePreviewReady && !isValidationRunning && !isSendingApproval;
 
         public ModelValidationView()
             : this(null, null, null, null, null)
@@ -210,26 +213,17 @@ namespace Veloxap.AddIn.Erwin.Pages
 
         private async void BtnSendApproval_Click(object sender, RoutedEventArgs e)
         {
-            if (!isValidationOk)
-                return;
-
             await SendApprovalAsync();
         }
 
         private async Task SendApprovalAsync()
         {
-            if (isSendingApproval)
+            if (!CanSendApproval)
                 return;
 
             if (ruleService == null)
             {
                 SetStatus("Approval servisi kullanilabilir degil.");
-                return;
-            }
-
-            if (string.IsNullOrWhiteSpace(currentAlterDdl))
-            {
-                SetStatus("Onaya gondermek icin MART Alter DDL metni yuklenmis olmali.");
                 return;
             }
 
@@ -262,6 +256,7 @@ namespace Veloxap.AddIn.Erwin.Pages
                 return;
             }
 
+            int requestId = alterDdlRequestId;
             CatalogVersionOwnerInfo catalogVersion = await GetOwnedCatalogVersionAsync(cLongId, sourceVersion);
             if (catalogVersion == null)
                 return;
@@ -269,6 +264,10 @@ namespace Veloxap.AddIn.Erwin.Pages
             if (!await EnsureFullModelLoadedAsync())
                 return;
 
+            if (requestId != alterDdlRequestId || !CanSendApproval)
+                return;
+
+            string preview = txtAlterDdl.Text;
             string description = PromptForValidationDescription(out string jiraNo);
             if (description == null)
             {
@@ -283,9 +282,7 @@ namespace Veloxap.AddIn.Erwin.Pages
                 validationTabs.SelectedItem = tabValidationResults;
                 SetStatus("Jira No kaydi ve onay metni hazirlaniyor...");
 
-                //string approvalDdl = await BuildApprovalDdlTextAsync(currentAlterDdl ?? string.Empty);
-                string ddl = txtAlterDdl.Text;
-                ddl = CombineDdlPrefix("-- Jira No: " + jiraNo, ddl);
+                string ddl = CombineDdlPrefix("-- Jira No: " + jiraNo, preview);
 
                 if (!long.TryParse(catalogVersion.ContainerId, NumberStyles.Integer, CultureInfo.InvariantCulture,
                     out long modelId) || modelId <= 0)
@@ -647,6 +644,7 @@ namespace Veloxap.AddIn.Erwin.Pages
             if (isValidationRunning)
                 return;
 
+            int requestId = alterDdlRequestId;
             try
             {
                 isValidationRunning = true;
@@ -675,9 +673,10 @@ namespace Veloxap.AddIn.Erwin.Pages
                 var issues = await Task.Run(() =>
                     CrossRuleValidationEngine_V2.Validate(modelInfo, rules, runParallel: true));
 
-                isValidationOk = issues.Count == 0;
-                btnSendApproval.IsEnabled = isValidationOk;
+                if (requestId != alterDdlRequestId)
+                    return;
 
+                isValidationOk = issues.Count == 0;
                 txtValidationResults.Text = FormatValidationResults(issues);
                 validationTabs.SelectedItem = tabValidationResults;
                 SetStatus(FormatValidationSummary(issues));
@@ -758,10 +757,14 @@ namespace Veloxap.AddIn.Erwin.Pages
             return builder.ToString();
         }
 
-        private static string FormatValidationSummary(IReadOnlyCollection<CrossValidationIssue> issues)
+        private const string ApprovalReadyMessage = "Validasyon basarili. Onaya gonderilebilir.";
+
+        private string FormatValidationSummary(IReadOnlyCollection<CrossValidationIssue> issues)
         {
             if (issues == null || issues.Count == 0)
-                return "Validasyon basarili. Onaya gonderilebilir.";
+                return isChangePreviewReady
+                    ? ApprovalReadyMessage
+                    : "Validasyon başarılı. Alter DDL ve UDP sonuçları bekleniyor.";
 
             var builder = new StringBuilder();
             builder.AppendLine($"Validasyon tamamlandi. {issues.Count} hata bulundu.");
@@ -780,7 +783,8 @@ namespace Veloxap.AddIn.Erwin.Pages
             int requestId = ++alterDdlRequestId;
             var sourceVersion = cmbSourceVersion.SelectedItem as VersionOption;
             var targetVersion = cmbTargetVersion.SelectedItem as VersionOption;
-            currentAlterDdl = string.Empty;
+            isChangePreviewReady = false;
+            btnSendApproval.IsEnabled = false;
 
             if (sourceVersion == null)
             {
@@ -819,7 +823,6 @@ namespace Veloxap.AddIn.Erwin.Pages
             if (requestId != alterDdlRequestId)
                 return;
 
-            currentAlterDdl = ddl ?? string.Empty;
             string ddlText = ddlError != null
                 ? "MART Alter DDL metni alinamadi." + Environment.NewLine + ddlError
                 : string.IsNullOrWhiteSpace(ddl)
@@ -827,7 +830,12 @@ namespace Veloxap.AddIn.Erwin.Pages
                     : ddl;
             txtAlterDdl.Text = CombineUdpDiffAndDdl(udpDiff, ddlText);
 
-            if (ddlError != null)
+            isChangePreviewReady = true;
+            btnSendApproval.IsEnabled = CanSendApproval;
+
+            if (CanSendApproval)
+                SetStatus(ApprovalReadyMessage);
+            else if (ddlError != null)
                 SetStatus("Alter DDL istegi sirasinda hata olustu: " + ddlError);
             else if (string.IsNullOrWhiteSpace(ddl))
                 SetStatus("Secili versiyon icin MART Alter DDL cevabi bos dondu.");
@@ -1048,7 +1056,7 @@ namespace Veloxap.AddIn.Erwin.Pages
                 btnRunValidation.IsEnabled = !value;
 
             if (btnSendApproval != null)
-                btnSendApproval.IsEnabled = !value && isValidationOk;
+                btnSendApproval.IsEnabled = CanSendApproval;
 
             if (approvalBusyBar != null)
                 approvalBusyBar.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
@@ -1062,7 +1070,7 @@ namespace Veloxap.AddIn.Erwin.Pages
                 btnRunValidation.IsEnabled = !value;
 
             if (btnSendApproval != null)
-                btnSendApproval.IsEnabled = !value && isValidationOk;
+                btnSendApproval.IsEnabled = CanSendApproval;
 
             if (approvalBusyBar != null)
                 approvalBusyBar.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
